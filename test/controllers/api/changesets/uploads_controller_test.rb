@@ -88,7 +88,7 @@ module Api
 
         diff = {
           :version => "0.6",
-          :"close-changeset" => true,
+          :close_changeset => true,
           :osmChange => [{
             :type => "node",
             :visible => true,

@@ -21,8 +21,8 @@ class JsonDiffReader
     raise OSM::APIBadUserInput, "JSON payload must be an object" unless @data.is_a?(Hash)
     raise OSM::APIBadUserInput, 'Unsupported version, expecting "0.6"' unless @data["version"] == "0.6"
 
-    @close_changeset = @data.fetch("close-changeset", false)
-    raise OSM::APIBadUserInput, "close-changeset must be a boolean" unless BOOLEAN_VALUES.include?(@close_changeset)
+    @close_changeset = @data.fetch("close_changeset", false)
+    raise OSM::APIBadUserInput, "close_changeset must be a boolean" unless BOOLEAN_VALUES.include?(@close_changeset)
 
     elements = @data["osmChange"]
     raise OSM::APIBadUserInput, "osmChange must be a non-empty array" unless elements.is_a?(Array) && elements.any?
