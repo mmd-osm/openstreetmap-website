@@ -34,6 +34,13 @@ module Api
 
           diff_reader = DiffReader.new(request.raw_post, changeset)
           result = diff_reader.commit
+
+          # Keep the close timestamp in this upload transaction so both
+          # operations commit or roll back together.
+          if diff_reader.close_changeset?
+            changeset.set_closed_time_now
+            changeset.save!
+          end
           # the number of changes in this changeset has already been
           # updated and is visible in this transaction so we don't need
           # to allow for any more when checking the limit

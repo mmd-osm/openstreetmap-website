@@ -22,6 +22,7 @@ class DiffReader
   def initialize(data, changeset)
     @reader = XML::Reader.string(data)
     @changeset = changeset
+    @close_changeset = false
     # document that's (re-)used to handle elements expanded out of the
     # diff processing stream.
     @doc = XML::Document.new
@@ -124,6 +125,10 @@ class DiffReader
   #
   # On a failure to meet preconditions (e.g: optimistic locking fails)
   # an exception subclassing OSM::APIError will be thrown.
+  def close_changeset?
+    @close_changeset
+  end
+
   def commit
     # data structure used for mapping placeholder IDs to real IDs
     ids = { :node => {}, :way => {}, :relation => {} }
@@ -131,6 +136,13 @@ class DiffReader
     # take the first element and check that it is an osmChange element
     @reader.read
     raise OSM::APIBadUserInput, "Document element should be 'osmChange'." if @reader.name != "osmChange"
+
+    if @reader.has_attributes?
+      while @reader.move_to_next_attribute == 1
+        @close_changeset = true if @reader.name == "close_changeset" && @reader.value == "true"
+      end
+      @reader.move_to_element
+    end
 
     result = OSM::API.new.xml_doc
     result.root.name = "diffResult"

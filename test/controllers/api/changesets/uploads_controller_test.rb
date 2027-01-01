@@ -130,6 +130,31 @@ module Api
         assert_equal 1 * GeoRecord::SCALE, node.longitude
       end
 
+      def test_upload_close_changeset
+        user = create(:user)
+        auth_header = bearer_authorization_header user, :scopes => %w[write_api]
+
+        [nil, "false", "true"].each do |close_changeset|
+          changeset = create(:changeset, :user => user)
+          attribute = close_changeset ? %( close_changeset="#{close_changeset}") : ""
+          diff = <<~CHANGESET
+            <osmChange#{attribute}>
+              <modify/>
+            </osmChange>
+          CHANGESET
+
+          post api_changeset_upload_path(changeset), :params => diff, :headers => auth_header
+
+          assert_response :success
+          changeset.reload
+          if close_changeset == "true"
+            assert_not_predicate changeset, :open?
+          else
+            assert_predicate changeset, :open?
+          end
+        end
+      end
+
       ##
       # try to upload with commands other than create, modify, or delete
       def test_upload_unknown_action
