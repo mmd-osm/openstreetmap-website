@@ -105,16 +105,26 @@ class Changeset < ApplicationRecord
     raise OSM::APIBadXMLError.new("changeset", xml, e.message)
   end
 
-  def self.from_xml_node(pt, create: false)
-    cs = Changeset.new
-    if create
-      cs.created_at = Time.now.utc
-      # initial close time is 1h ahead, but will be increased on each
-      # modification.
-      cs.closed_at = cs.created_at + IDLE_TIMEOUT
-      # initially we have no changes in a changeset
-      cs.num_changes = 0
+  def self.from_json(data, create: false)
+    changeset_data = data["changeset"]
+
+    raise OSM::APIBadUserInput, "JSON doesn't contain a changeset object" unless changeset_data.is_a?(Hash)
+
+    cs = build_changeset(:create => create)
+
+    tags = changeset_data["tags"]
+    tags = {} if tags.nil?
+    raise OSM::APIBadUserInput, "changeset tags must be a JSON object" unless tags.is_a?(Hash)
+
+    tags.each do |key, value|
+      cs.add_tag_keyval(key.to_s, value.to_s)
     end
+
+    cs
+  end
+
+  def self.from_xml_node(pt, create: false)
+    cs = build_changeset(:create => create)
 
     pt.find("tag").each do |tag|
       raise OSM::APIBadXMLError.new("changeset", pt, "tag is missing key") if tag["k"].nil?
@@ -125,6 +135,18 @@ class Changeset < ApplicationRecord
 
     cs
   end
+
+  def self.build_changeset(create: false)
+    cs = Changeset.new
+    return cs unless create
+
+    cs.created_at = Time.now.utc
+    cs.closed_at = cs.created_at + IDLE_TIMEOUT
+    cs.num_changes = 0
+    cs
+  end
+
+  private_class_method :build_changeset
 
   def visible_subscribers
     subscribers.visible

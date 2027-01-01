@@ -328,7 +328,9 @@ module Api
         post api_changesets_path, :params => xml, :headers => auth_header
         assert_response :success, "Creation of changeset did not return success status"
       end
+      assert_equal "text/plain", @response.media_type
       newid = @response.body.to_i
+      assert_equal newid.to_s, @response.body
 
       # check end time, should be an hour ahead of creation time
       changeset = Changeset.find(newid)
@@ -344,6 +346,35 @@ module Api
 
       assert_equal [user], changeset.subscribers
       assert_predicate changeset, :num_type_changes_in_sync?
+    end
+
+    def test_create_json
+      user = create(:user)
+      auth_header = bearer_authorization_header user
+      json = { :changeset => { :tags => { :comment => "Just adding some streetnames" } } }.to_json
+
+      assert_difference "Changeset.count", 1 do
+        post api_changesets_path, :params => json,
+                                  :headers => auth_header.merge("CONTENT_TYPE" => "application/json")
+        assert_response :success
+      end
+
+      assert_equal "application/json", @response.media_type
+      response_json = JSON.parse(@response.body)
+      changeset = Changeset.find(response_json.fetch("id"))
+      assert_equal({ "id" => changeset.id }, response_json)
+      assert_equal "Just adding some streetnames", changeset.tags["comment"]
+      assert_equal [user], changeset.subscribers
+    end
+
+    def test_create_invalid_json
+      auth_header = bearer_authorization_header
+
+      assert_no_difference "Changeset.count" do
+        post api_changesets_path, :params => { :changeset => { :tags => [] } }.to_json,
+                                  :headers => auth_header.merge("CONTENT_TYPE" => "application/json")
+        assert_response :bad_request
+      end
     end
 
     def test_create_invalid
@@ -739,6 +770,33 @@ module Api
       assert_select "osm>changeset[id='#{changeset.id}']", 1
       assert_select "osm>changeset>tag", 1
       assert_select "osm>changeset>tag[k='tagtesting'][v='valuetesting']", 1
+    end
+
+    def test_changeset_update_json
+      user = create(:user)
+      changeset = create(:changeset, :user => user)
+      json = { :changeset => { :tags => { :comment => "Just adding some streetnames" } } }.to_json
+      auth_header = bearer_authorization_header user
+
+      put api_changeset_path(changeset), :params => json,
+                                         :headers => auth_header.merge("CONTENT_TYPE" => "application/json")
+
+      assert_response :success
+      assert_equal "application/json", @response.media_type
+      assert_equal changeset.id, JSON.parse(@response.body).dig("changeset", "id")
+      assert_equal "Just adding some streetnames", changeset.reload.tags["comment"]
+    end
+
+    def test_changeset_update_invalid_json
+      user = create(:user)
+      changeset = create(:changeset, :user => user)
+      auth_header = bearer_authorization_header user
+
+      put api_changeset_path(changeset), :params => { :changeset => { :tags => [] } }.to_json,
+                                         :headers => auth_header.merge("CONTENT_TYPE" => "application/json")
+
+      assert_response :bad_request
+      assert_empty changeset.reload.tags
     end
 
     ##
