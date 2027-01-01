@@ -8,6 +8,8 @@
 class DiffReader
   include LibXML
 
+  XML_BOOLEAN_VALUES = %w[true false].freeze
+
   # maps each element type to the model class which handles it
   MODELS = {
     "node" => Node,
@@ -22,6 +24,7 @@ class DiffReader
   def initialize(data, changeset)
     @reader = XML::Reader.string(data)
     @changeset = changeset
+    @close_changeset = false
     # document that's (re-)used to handle elements expanded out of the
     # diff processing stream.
     @doc = XML::Document.new
@@ -116,13 +119,28 @@ class DiffReader
   #
   # On a failure to meet preconditions (e.g: optimistic locking fails)
   # an exception subclassing OSM::APIError will be thrown.
+  def close_changeset?
+    @close_changeset
+  end
+
   def commit
     # data structure used for mapping placeholder IDs to real IDs
-    ids = { :node => {}, :way => {}, :relation => {} }
+    processor = DiffProcessor.new(@changeset)
 
     # take the first element and check that it is an osmChange element
     @reader.read
     raise OSM::APIBadUserInput, "Document element should be 'osmChange'." if @reader.name != "osmChange"
+
+    if @reader.has_attributes?
+      while @reader.move_to_next_attribute == 1
+        next unless @reader.name == "close_changeset"
+
+        raise OSM::APIBadUserInput, "close_changeset must be true or false" unless XML_BOOLEAN_VALUES.include?(@reader.value)
+
+        @close_changeset = @reader.value == "true"
+      end
+      @reader.move_to_element
+    end
 
     result = OSM::API.new.xml_doc
     result.root.name = "diffResult"
@@ -137,30 +155,18 @@ class DiffReader
           new = model.from_xml_node(xml, :create => true)
           check(model, xml, new)
 
-          # when this element is saved it will get a new ID, so we save it
-          # to produce the mapping which is sent to other elements.
-          placeholder_id = xml["id"].to_i
-
+          # when this element is saved it will get a new ID, so save the mapping
+          # that is needed by later elements in the diff.
           # check if the placeholder ID has been given before and throw
           # an exception if it has - we can't create the same element twice.
-          model_sym = model.to_s.downcase.to_sym
-          raise OSM::APIBadUserInput, "Placeholder IDs must be unique for created elements." if ids[model_sym].include? placeholder_id
-
-          # some elements may have placeholders for other elements in the
-          # diff, so we must fix these before saving the element.
-          new.fix_placeholders!(ids, placeholder_id)
-
-          # create element given user
-          new.create_with_history(@changeset.user)
-
-          # save placeholder => allocated ID map
-          ids[model_sym][placeholder_id] = new.id
+          placeholder_id = xml["id"].to_i
+          diff_entry = processor.process_element("create", model.to_s.downcase, new, :client_id => placeholder_id)
 
           # add the result to the document we're building for return.
           xml_result = XML::Node.new model.to_s.downcase
-          xml_result["old_id"] = placeholder_id.to_s
-          xml_result["new_id"] = new.id.to_s
-          xml_result["new_version"] = new.version.to_s
+          xml_result["old_id"] = diff_entry["old_id"].to_s
+          xml_result["new_id"] = diff_entry["new_id"].to_s
+          xml_result["new_version"] = diff_entry["new_version"].to_s
           result.root << xml_result
         end
 
@@ -172,27 +178,15 @@ class DiffReader
           new = model.from_xml_node(xml, :create => false)
           check(model, xml, new)
 
-          # if the ID is a placeholder then map it to the real ID
-          model_sym = model.to_s.downcase.to_sym
-          client_id = new.id
-          is_placeholder = ids[model_sym].include? client_id
-          id = is_placeholder ? ids[model_sym][client_id] : client_id
-
-          # and the old one from the database
-          old = model.find(id)
-
-          # translate any placeholder IDs to their true IDs.
-          new.fix_placeholders!(ids)
-          new.id = id
-
-          old.update_from(new, @changeset.user)
+          # if the ID is a placeholder then the processor maps it to the real ID.
+          diff_entry = processor.process_element("modify", model.to_s.downcase, new, :client_id => new.id)
 
           xml_result = XML::Node.new model.to_s.downcase
-          xml_result["old_id"] = client_id.to_s
-          xml_result["new_id"] = id.to_s
+          xml_result["old_id"] = diff_entry["old_id"].to_s
+          xml_result["new_id"] = diff_entry["new_id"].to_s
           # version is updated in "old" through the update, so we must not
           # return new.version here but old.version!
-          xml_result["new_version"] = old.version.to_s
+          xml_result["new_version"] = diff_entry["new_version"].to_s
           result.root << xml_result
         end
 
@@ -204,10 +198,8 @@ class DiffReader
           # the wiki docs, so we just extract the things we need.
           new_id = xml["id"].to_i
 
-          # if the ID is a placeholder then map it to the real ID
-          model_sym = model.to_s.downcase.to_sym
-          is_placeholder = ids[model_sym].include? new_id
-          id = is_placeholder ? ids[model_sym][new_id] : new_id
+          # if the ID is a placeholder then map it to the real ID.
+          id = processor.placeholder_id(model.to_s.downcase, new_id)
 
           # build the "new" element by modifying the existing one
           new = model.find(id)
@@ -215,27 +207,19 @@ class DiffReader
           new.version = xml["version"].to_i
           check(model, xml, new)
 
-          # fetch the matching old element from the DB
-          old = model.find(id)
-
           # can a delete have placeholders under any circumstances?
           # if a way is modified, then deleted is that a valid diff?
-          new.fix_placeholders!(ids)
 
-          xml_result = XML::Node.new model.to_s.downcase
+          diff_entry = processor.process_element("delete", model.to_s.downcase, new, :client_id => new_id, :if_unused => action_attributes["if-unused"])
+
           # oh, the irony... the "new" element actually contains the "old" ID
           # a better name would have been client/server, but anyway...
-          xml_result["old_id"] = new_id.to_s
 
-          if action_attributes["if-unused"]
-            begin
-              old.delete_with_history!(new, @changeset.user)
-            rescue OSM::APIAlreadyDeletedError, OSM::APIPreconditionFailedError
-              xml_result["new_id"] = old.id.to_s
-              xml_result["new_version"] = old.version.to_s
-            end
-          else
-            old.delete_with_history!(new, @changeset.user)
+          xml_result = XML::Node.new model.to_s.downcase
+          xml_result["old_id"] = diff_entry["old_id"].to_s
+          if diff_entry["new_id"]
+            xml_result["new_id"] = diff_entry["new_id"].to_s
+            xml_result["new_version"] = diff_entry["new_version"].to_s
           end
 
           result.root << xml_result
