@@ -27,18 +27,41 @@ module Api
       #
       # Returns: a diffResult document, as described in
       # http://wiki.openstreetmap.org/wiki/OSM_Protocol_Version_0.6
+      private
+
+      def json_format?
+        params[:format] == "json" || request.media_type == "application/json"
+      end
+
+      public
+
       def create
         Changeset.transaction do
           changeset = Changeset.lock.find(params.expect(:changeset_id))
           check_changeset_consistency(changeset, current_user)
 
-          diff_reader = DiffReader.new(request.raw_post, changeset)
-          result = diff_reader.commit
+          if json_format?
+            diff_reader = JsonDiffReader.new(request.raw_post, changeset)
+            diff_entries = diff_reader.commit
+          else
+            diff_reader = DiffReader.new(request.raw_post, changeset)
+            result = diff_reader.commit
+          end
           # the number of changes in this changeset has already been
           # updated and is visible in this transaction so we don't need
           # to allow for any more when checking the limit
           check_rate_limit(0)
-          render :xml => result.to_s
+
+          if diff_reader.close_changeset?
+            changeset.set_closed_time_now
+            changeset.save!
+          end
+
+          if json_format?
+            render :json => diff_reader.diff_result(diff_entries)
+          else
+            render :xml => result.to_s
+          end
         end
       end
     end

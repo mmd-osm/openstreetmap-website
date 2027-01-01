@@ -12,6 +12,100 @@ module Api
           { :path => "/api/0.6/changeset/1/upload", :method => :post },
           { :controller => "api/changesets/uploads", :action => "create", :changeset_id => "1" }
         )
+        assert_routing(
+          { :path => "/api/0.6/changeset/1/upload.json", :method => :post },
+          { :controller => "api/changesets/uploads", :action => "create", :changeset_id => "1", :format => "json" }
+        )
+      end
+
+      def test_upload_json
+        changeset = create(:changeset)
+        auth_header = bearer_authorization_header changeset.user
+
+        diff = {
+          :version => "0.6",
+          :generator => "test",
+          :osmChange => [
+            {
+              :type => "node",
+              :visible => true,
+              :id => -1,
+              :lat => 1,
+              :lon => 2,
+              :version => 0,
+              :changeset => changeset.id,
+              :tags => { :amenity => "bench" }
+            },
+            {
+              :type => "way",
+              :visible => true,
+              :id => -2,
+              :version => 0,
+              :changeset => changeset.id,
+              :nodes => [-1],
+              :tags => { :highway => "service" }
+            },
+            {
+              :type => "relation",
+              :visible => true,
+              :id => -3,
+              :version => 0,
+              :changeset => changeset.id,
+              :members => [
+                { :type => "Node", :ref => -1, :role => "stop" },
+                { :type => "Way", :ref => -2, :role => "" }
+              ],
+              :tags => { :type => "route" }
+            }
+          ]
+        }
+
+        post api_changeset_upload_path(changeset, :format => :json),
+             :params => diff.to_json,
+             :headers => auth_header.merge("CONTENT_TYPE" => "application/json")
+
+        assert_response :success
+        assert_equal "application/json", response.media_type
+
+        results = response.parsed_body.fetch("diffResult")
+        assert_equal %w[node way relation], results.pluck("type")
+
+        node_result, way_result, relation_result = results
+        assert_equal(-1, node_result.fetch("old_id"))
+        assert_predicate node_result.fetch("new_id"), :positive?
+        assert_equal 1, node_result.fetch("new_version")
+        assert_equal(-2, way_result.fetch("old_id"))
+        assert_predicate way_result.fetch("new_id"), :positive?
+        assert_equal 1, way_result.fetch("new_version")
+        assert_equal(-3, relation_result.fetch("old_id"))
+        assert_predicate relation_result.fetch("new_id"), :positive?
+        assert_equal 1, relation_result.fetch("new_version")
+      end
+
+      def test_upload_json_close_changeset
+        changeset = create(:changeset)
+        auth_header = bearer_authorization_header changeset.user
+
+        diff = {
+          :version => "0.6",
+          :close_changeset => true,
+          :osmChange => [{
+            :type => "node",
+            :visible => true,
+            :id => -1,
+            :lat => 1,
+            :lon => 2,
+            :version => 0,
+            :changeset => changeset.id
+          }]
+        }
+
+        post api_changeset_upload_path(changeset, :format => :json),
+             :params => diff.to_json,
+             :headers => auth_header.merge("CONTENT_TYPE" => "application/json")
+
+        assert_response :success
+        assert_predicate changeset.reload.closed_at, :present?
       end
 
       def test_upload_when_unauthorized
@@ -128,6 +222,40 @@ module Api
         assert_equal 2, node.version
         assert_equal 2 * GeoRecord::SCALE, node.latitude
         assert_equal 1 * GeoRecord::SCALE, node.longitude
+      end
+
+      def test_upload_xml_close_changeset
+        user = create(:user)
+        auth_header = bearer_authorization_header user, :scopes => %w[write_api]
+
+        [nil, "false", "true"].each do |close_changeset|
+          changeset = create(:changeset, :user => user)
+          attribute = close_changeset ? %( close_changeset="#{close_changeset}") : ""
+          diff = <<~CHANGESET
+            <osmChange#{attribute}><modify/></osmChange>
+          CHANGESET
+
+          post api_changeset_upload_path(changeset), :params => diff, :headers => auth_header
+
+          assert_response :success
+          changeset.reload
+          if close_changeset == "true"
+            assert_not_predicate changeset, :open?
+          else
+            assert_predicate changeset, :open?
+          end
+        end
+      end
+
+      def test_upload_xml_close_changeset_must_be_boolean
+        changeset = create(:changeset)
+        auth_header = bearer_authorization_header changeset.user
+        diff = '<osmChange close_changeset="yes"><modify/></osmChange>'
+
+        post api_changeset_upload_path(changeset), :params => diff, :headers => auth_header
+
+        assert_response :bad_request
+        assert_predicate changeset.reload, :open?
       end
 
       ##
