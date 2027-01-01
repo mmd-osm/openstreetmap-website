@@ -73,9 +73,13 @@ module Api
       end
     end
 
-    # Create a changeset from XML.
+    # Create a changeset from XML or JSON.
     def create
-      cs = Changeset.from_xml(request.raw_post, :create => true)
+      cs = if json_request?
+             Changeset.from_json(request.request_parameters, :create => true)
+           else
+             Changeset.from_xml(request.raw_post, :create => true)
+           end
 
       # Assume that Changeset.from_xml has thrown an exception if there is an error parsing the xml
       cs.user = current_user
@@ -84,7 +88,11 @@ module Api
       # Subscribe user to changeset comments
       cs.subscribers << current_user
 
-      render :plain => cs.id.to_s
+      if json_request?
+        render :json => { :id => cs.id }
+      else
+        render :plain => cs.id.to_s
+      end
     end
 
     ##
@@ -94,22 +102,30 @@ module Api
     # changesets are not (yet?) versioned, so we don't have to deal with
     # history tables here. changesets are locked to a single user, however.
     #
-    # after successful update, returns the XML of the changeset.
+    # after successful update, returns the requested format of the changeset.
     def update
       @changeset = Changeset.find(params.expect(:id))
-      new_changeset = Changeset.from_xml(request.raw_post)
+      new_changeset = if json_request?
+                        Changeset.from_json(request.request_parameters)
+                      else
+                        Changeset.from_xml(request.raw_post)
+                      end
 
       check_changeset_consistency(@changeset, current_user)
       @changeset.update_from(new_changeset, current_user)
-      render "show"
 
-      respond_to do |format|
-        format.xml
-        format.json
+      if json_request?
+        render "show", :formats => [:json]
+      else
+        render "show", :formats => [:xml]
       end
     end
 
     private
+
+    def json_request?
+      request.format.json? || request.media_type == "application/json"
+    end
 
     #------------------------------------------------------------
     # utility functions below.

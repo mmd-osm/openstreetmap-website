@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class ApiController < ApplicationController
+  rescue_from ActionDispatch::Http::Parameters::ParseError, :with => :bad_json_request
+
   skip_before_action :verify_authenticity_token
 
   before_action :check_api_readable
@@ -8,6 +10,11 @@ class ApiController < ApplicationController
   around_action :api_call_handle_error, :api_call_timeout
 
   private
+
+  def bad_json_request(exception)
+    skip_authorization_check
+    report_error exception.message, :bad_request
+  end
 
   ##
   # Set allowed request formats if no explicit format has been
@@ -130,7 +137,8 @@ class ApiController < ApplicationController
     head :not_acceptable
   rescue ActiveRecord::RecordNotFound => e
     head :not_found
-  rescue LibXML::XML::Error, ArgumentError => e
+  rescue LibXML::XML::Error, ArgumentError,
+         ActionDispatch::Http::Parameters::ParseError => e
     report_error e.message, :bad_request
   rescue ActiveRecord::RecordInvalid => e
     message = "#{e.record.class} #{e.record.id}: "
