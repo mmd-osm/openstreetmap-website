@@ -50,6 +50,7 @@ class Relation < ApplicationRecord
   scope :relations, ->(*ids) { joins(:relation_members).where(:current_relation_members => { :member_type => "Relation", :member_id => ids.flatten }) }
 
   TYPES = %w[node way relation].freeze
+  JSON_MEMBER_TYPES = %w[node way relation Node Way Relation].freeze
 
   def self.from_xml(xml, create: false)
     p = XML::Parser.string(xml, :options => XML::Parser::Options::NOERROR)
@@ -63,6 +64,42 @@ class Relation < ApplicationRecord
     end
   rescue LibXML::XML::Error, ArgumentError => e
     raise OSM::APIBadXMLError.new("relation", xml, e.message)
+  end
+
+  def self.from_json(element, action)
+    relation = Relation.new
+    relation.changeset_id = JsonElementFields.integer(element, "changeset", :minimum => 1, :maximum => 9_223_372_036_854_775_807)
+    relation.version = action == "create" ? 0 : JsonElementFields.integer(element, "version", :positive => true, :maximum => 4_294_967_295)
+    relation.visible = action != "delete"
+
+    relation.id = JsonElementFields.integer(element, "id", :allow_negative => true, :minimum => -9_223_372_036_854_775_808, :maximum => 9_223_372_036_854_775_807) if action != "create"
+
+    relation.tags = JsonElementFields.tags(element)
+    relation.members = if %w[create modify].include?(action)
+                         members = element["members"]
+                         raise OSM::APIBadUserInput, "Relation members must be an array" unless members.is_a?(Array)
+
+                         members.map do |member|
+                           raise OSM::APIBadUserInput, "Relation members must be objects" unless member.is_a?(Hash)
+
+                           member_type = member["type"]
+                           raise OSM::APIBadUserInput, "Relation member type must be node, way or relation" unless JSON_MEMBER_TYPES.include?(member_type)
+
+                           ref = member["ref"]
+                           raise OSM::APIBadUserInput, "Relation member ref must be a non-zero integer" unless ref.is_a?(Integer) && !ref.zero?
+                           raise OSM::APIBadUserInput, "Relation member ref is out of range" unless ref.between?(-9_223_372_036_854_775_808, 9_223_372_036_854_775_807)
+
+                           role = member.fetch("role", "")
+                           raise OSM::APIBadUserInput, "Relation member role must be a string" unless role.is_a?(String)
+                           raise OSM::APIBadUserInput, "Relation member role is too long" if role.length > 255
+
+                           [member_type.capitalize, ref, role]
+                         end
+                       else
+                         []
+                       end
+
+    relation
   end
 
   def self.from_xml_node(pt, create: false)
