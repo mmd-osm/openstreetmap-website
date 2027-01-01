@@ -3,6 +3,46 @@
 require "test_helper"
 
 class NodeTest < ActiveSupport::TestCase
+  def test_from_json_create
+    node = Node.from_json({ "changeset" => 23, "id" => -1,
+                            "visible" => true, "version" => 0,
+                            "lat" => 56.7, "lon" => -2.3,
+                            "tags" => { "amenity" => "bench" } })
+
+    assert_equal 23, node.changeset_id
+    assert_equal 0, node.version
+    assert_predicate node, :visible
+    assert_equal 56.7 * GeoRecord::SCALE, node.latitude
+    assert_equal(-2.3 * GeoRecord::SCALE, node.longitude)
+    assert_equal({ "amenity" => "bench" }, node.tags)
+  end
+
+  def test_from_json_update_and_delete
+    update = Node.from_json({ "changeset" => 23, "id" => 123,
+                              "visible" => true, "lat" => 56.7, "lon" => -2.3,
+                              "version" => 2, "tags" => {} })
+    deletion = Node.from_json({ "changeset" => 23, "id" => 123,
+                                "visible" => false, "version" => 3, "tags" => {} })
+
+    assert_equal 123, update.id
+    assert_equal 2, update.version
+    assert_predicate update, :visible
+    assert_equal 123, deletion.id
+    assert_equal 3, deletion.version
+    assert_not deletion.visible
+  end
+
+  def test_from_json_rejects_missing_or_invalid_fields
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "lon" => 1 }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "lat" => 1 }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "id" => -1, "visible" => true, "version" => 0, "lat" => 1, "lon" => 2 }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "lat" => 90.1, "lon" => 2 }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "lat" => 1, "lon" => 180.1 }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "lat" => 1, "lon" => 2, "tags" => { "" => "value" } }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "version" => 0, "lat" => 1, "lon" => 2 }) }
+    assert_raise(OSM::APIBadUserInput) { Node.from_json({ "changeset" => 23, "id" => -1, "visible" => false, "version" => 0, "lat" => 1, "lon" => 2 }) }
+  end
+
   def test_node_too_far_north
     node = build(:node, :latitude => 90.01 * OldNode::SCALE)
     node.validate

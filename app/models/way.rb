@@ -63,6 +63,35 @@ class Way < ApplicationRecord
     raise OSM::APIBadXMLError.new("way", xml, e.message)
   end
 
+  def self.from_json(element)
+    action = JsonElementFields.action(element)
+    way = Way.new
+    way.changeset_id = JsonElementFields.integer(element, "changeset")
+    raise OSM::APIBadUserInput, "changeset must be positive" unless way.changeset_id.positive?
+
+    way.version = action == "create" ? 0 : JsonElementFields.integer(element, "version")
+    way.visible = action != "delete"
+
+    JsonElementFields.id(element, action)
+    way.id = JsonElementFields.id(element, action) if action != "create"
+
+    way.tags = JsonElementFields.tags(element)
+    way.nds = if %w[create modify].include?(action)
+                nodes = element["nodes"]
+                raise OSM::APIBadUserInput, "Way nodes must be a non-empty array" unless nodes.is_a?(Array) && nodes.any?
+
+                nodes.map do |node_id|
+                  raise OSM::APIBadUserInput, "Way node IDs must be non-zero integers" unless node_id.is_a?(Integer) && !node_id.zero?
+
+                  node_id
+                end
+              else
+                []
+              end
+
+    way
+  end
+
   def self.from_xml_node(pt, create: false)
     way = Way.new
 

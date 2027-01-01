@@ -3,6 +3,46 @@
 require "test_helper"
 
 class RelationTest < ActiveSupport::TestCase
+  def test_from_json_create
+    relation = Relation.from_json({ "changeset" => 23, "id" => -3,
+                                    "visible" => true, "version" => 0,
+                                    "members" => [{ "type" => "Node", "ref" => -1, "role" => "stop" },
+                                                  { "type" => "Way", "ref" => -2, "role" => "" }],
+                                    "tags" => { "type" => "route" } })
+
+    assert_equal 23, relation.changeset_id
+    assert_equal 0, relation.version
+    assert_predicate relation, :visible
+    assert_equal ["Node", -1, "stop"], relation.members[0]
+    assert_equal ["Way", -2, ""], relation.members[1]
+    assert_equal({ "type" => "route" }, relation.tags)
+  end
+
+  def test_from_json_update_and_delete
+    update = Relation.from_json({ "changeset" => 23, "id" => 123,
+                                  "visible" => true, "version" => 2, "members" => [], "tags" => {} })
+    deletion = Relation.from_json({ "changeset" => 23, "id" => 123,
+                                    "visible" => false, "version" => 3, "tags" => {} })
+
+    assert_equal 123, update.id
+    assert_equal 2, update.version
+    assert_empty update.members
+    assert_predicate update, :visible
+    assert_equal 123, deletion.id
+    assert_equal 3, deletion.version
+    assert_not deletion.visible
+    assert_empty deletion.members
+  end
+
+  def test_from_json_rejects_missing_or_invalid_members
+    assert_raise(OSM::APIBadUserInput) { Relation.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0 }) }
+    assert_raise(OSM::APIBadUserInput) { Relation.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "members" => ["bad"] }) }
+    assert_raise(OSM::APIBadUserInput) { Relation.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "members" => [{ "type" => "Area", "ref" => -1 }] }) }
+    assert_raise(OSM::APIBadUserInput) { Relation.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "members" => [{ "type" => "Node", "ref" => 0 }] }) }
+    assert_raise(OSM::APIBadUserInput) { Relation.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "members" => [{ "type" => "Node", "ref" => -1, "role" => "x" * 256 }] }) }
+    assert_raise(OSM::APIBadUserInput) { Relation.from_json({ "changeset" => 23, "id" => -1, "version" => 0, "members" => [] }) }
+  end
+
   def test_from_xml_no_id
     noid = "<osm><relation version='12' changeset='23' /></osm>"
     assert_nothing_raised do

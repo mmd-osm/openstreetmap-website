@@ -82,6 +82,27 @@ class Node < ApplicationRecord
     raise OSM::APIBadXMLError.new("node", xml, e.message)
   end
 
+  def self.from_json(element)
+    action = JsonElementFields.action(element)
+    node = Node.new
+    node.changeset_id = JsonElementFields.integer(element, "changeset")
+    raise OSM::APIBadUserInput, "changeset must be positive" unless node.changeset_id.positive?
+
+    node.version = action == "create" ? 0 : JsonElementFields.integer(element, "version")
+    node.visible = action != "delete"
+
+    JsonElementFields.id(element, action)
+    node.id = JsonElementFields.id(element, action) if action != "create"
+
+    if %w[create modify].include?(action)
+      node.lat = JsonElementFields.number(element, "lat")
+      node.lon = JsonElementFields.number(element, "lon")
+    end
+
+    node.tags = JsonElementFields.tags(element)
+    node
+  end
+
   def self.from_xml_node(pt, create: false)
     node = Node.new
 

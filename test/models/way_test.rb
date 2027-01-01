@@ -3,6 +3,40 @@
 require "test_helper"
 
 class WayTest < ActiveSupport::TestCase
+  def test_from_json_create
+    way = Way.from_json({ "changeset" => 23, "id" => -2,
+                          "visible" => true, "version" => 0, "nodes" => [-1, 123],
+                          "tags" => { "highway" => "service" } })
+
+    assert_equal 23, way.changeset_id
+    assert_equal 0, way.version
+    assert_predicate way, :visible
+    assert_equal [-1, 123], way.nds
+    assert_equal({ "highway" => "service" }, way.tags)
+  end
+
+  def test_from_json_update_and_delete
+    update = Way.from_json({ "changeset" => 23, "id" => 123,
+                             "visible" => true, "version" => 2, "nodes" => [1, 2], "tags" => {} })
+    deletion = Way.from_json({ "changeset" => 23, "id" => 123,
+                               "visible" => false, "version" => 3, "tags" => {} })
+
+    assert_equal 123, update.id
+    assert_equal [1, 2], update.nds
+    assert_predicate update, :visible
+    assert_equal 123, deletion.id
+    assert_not deletion.visible
+    assert_empty deletion.nds
+  end
+
+  def test_from_json_rejects_missing_or_invalid_nodes
+    assert_raise(OSM::APIBadUserInput) { Way.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0 }) }
+    assert_raise(OSM::APIBadUserInput) { Way.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "nodes" => [] }) }
+    assert_raise(OSM::APIBadUserInput) { Way.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "nodes" => [0] }) }
+    assert_raise(OSM::APIBadUserInput) { Way.from_json({ "changeset" => 23, "id" => -1, "visible" => true, "version" => 0, "nodes" => ["1"] }) }
+    assert_raise(OSM::APIBadUserInput) { Way.from_json({ "changeset" => 23, "id" => -1, "version" => 0, "nodes" => [1] }) }
+  end
+
   def test_bbox
     node = create(:node)
     visible_way = create(:way)
